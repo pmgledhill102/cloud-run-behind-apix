@@ -1,0 +1,5 @@
+#!/bin/bash
+cd /nowhere
+rm $1/x
+arr=(a b)
+echo $arr
