@@ -60,27 +60,19 @@ repos:
     hooks:
       - id: hadolint
 
-  # semgrep runs as a system tool: the upstream hook builds a venv inside a
-  # clone of the whole semgrep repository. `args` replaces the upstream
-  # defaults, and --error is what makes findings fail the hook at all.
-  # pass_filenames: false keeps the hook and CI scanning the same thing, since
-  # explicit paths bypass semgrep's default excludes.
+  # zizmor runs as a system tool too (`brew install zizmor`). --offline because a
+  # hook must not need a token; CI runs the audits that ask GitHub as well.
   - repo: local
     hooks:
-      - id: semgrep
-        name: semgrep
-        entry: semgrep
+      - id: zizmor
+        name: zizmor
         language: system
-        # last-user-is-root is excluded on purpose: hadolint (DL3002) and trivy
-        # (DS-0002) check the same property, and both take a scoped exemption for
-        # the mock gateway that binds :443 as root. Semgrep's inline marker cannot
-        # sit beside hadolint's pragma, since each only works on the line directly
-        # above the instruction, so the duplicate rule is the one dropped.
-        args: ['--config', 'auto', '--error', '--exclude-rule', 'dockerfile.security.last-user-is-root.last-user-is-root']
+        entry: zizmor --offline --no-progress --min-severity low .
+        files: ^(\.github/|\.pre-commit-config\.yaml$|(.*/)?action\.ya?ml$)
         pass_filenames: false
 
   # All three hooks come from the one binary, so the hook and CI lint with the
-  # same version (pinned in .github/workflows/go.yml too: keep them in step).
+  # same version (pinned in .github/workflows/ci.yml too: keep them in step).
   # golangci-lint-fmt runs the formatters: block (gofmt, goimports).
   - repo: https://github.com/golangci/golangci-lint
     rev: v2.15.0

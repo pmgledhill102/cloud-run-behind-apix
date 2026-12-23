@@ -17,6 +17,7 @@
     "aquasecurity",
     "armor",
     "artifactregistry",
+    "artipacked",
     "autoscales",
     "backupdr",
     "bandit",
@@ -94,7 +95,7 @@
     "mypy",
     "newkey",
     "nomatch",
-    "nosemgrep",
+    "nolint",
     "nslookup",
     "nuget",
     "pandoc",
@@ -128,7 +129,6 @@
     "rustfmt",
     "rustsec",
     "selfsigned",
-    "semgrep",
     "servicenetworking",
     "shellcheck",
     "shfmt",
@@ -161,7 +161,9 @@
     "venv",
     "vpcsc",
     "worktree",
-    "writeup"
+    "writeup",
+    "zizmor",
+    "zizmorcore"
   ],
   "dictionaries": [
     "en_GB",
