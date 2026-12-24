@@ -13,15 +13,20 @@ P0-P4 priority labels, blocked-by dependencies).
 ## Quality gates
 
 `pre-commit run --all-files` runs whitespace hygiene, gitleaks, cspell,
-actionlint, shellcheck, shfmt, hadolint and semgrep. hadolint runs as a system
-tool, so it needs the binary on your PATH (`brew install hadolint`). CI runs the same scanners as jobs of their own on every
-push and pull request (`.github/workflows/ci.yml`), and gitleaks also scans the
-full history weekly (`gitleaks-history.yml`).
+actionlint, zizmor, shellcheck, shfmt, hadolint and golangci-lint. hadolint and
+zizmor run as system tools, so they need the binaries on your PATH
+(`brew install hadolint zizmor`).
+
+CI runs the same scanners, plus trivy and govulncheck, as steps of the one
+`Checks` job on every pull request (`.github/workflows/ci.yml`). `Checks` is the
+ruleset's required check, so add a new check as a step there, never as a workflow
+of its own. gitleaks also scans the full history weekly
+(`gitleaks-history.yml`).
 
 - A word cspell does not know goes in `cspell.json`, unless it is a typo
-- A semgrep false positive is annotated at the line with `nosemgrep: <rule id>`
-  and a one-line reason above it, not silenced in configuration
-- Image configuration is also scanned by trivy in CI (`docker.yml`), gated at HIGH
+- A gosec false positive is annotated at the line with `//nolint:gosec` and the
+  reason, not silenced in configuration
+- Image configuration is also scanned by trivy in CI (`ci.yml`), gated at HIGH
   and CRITICAL. An exemption goes in `.trivyignore.yaml`, scoped to one path with
   a reason, and in the Dockerfile as a `# hadolint ignore=` line above the
   instruction

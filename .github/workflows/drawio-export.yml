@@ -6,14 +6,19 @@ on:
     paths:
       - '**.drawio'
 
+permissions:
+  contents: read
+
 jobs:
   export:
+    # Holds a write permission, and needs Docker and sudo: GitHub's runners only.
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     permissions:
       contents: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
+        with: # zizmor: ignore[artipacked] -- the last step pushes with this token
           fetch-depth: 0
 
       - name: Export draw.io to SVG

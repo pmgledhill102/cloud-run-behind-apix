@@ -1,44 +1,167 @@
 name: CI
 
+# The repository's one pull request workflow. Everything runs on every pull
+# request in the one Checks job, which is the ruleset's required check, so
+# there is no path filter: a filtered workflow cannot block a merge. A new
+# check is a step here, not a workflow of its own.
+#
+# It does not run on push to main, because the ruleset requires an up-to-date
+# branch: the pull request's last run has already tested what lands.
 on:
-  push:
-    branches: [main]
   pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
 
 jobs:
-  gitleaks:
-    name: Gitleaks
+  checks:
+    name: Checks
+    # A public repository: always GitHub's own runners.
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     permissions:
       contents: read
+      # gitleaks-action reads the pull request's commit list.
       pull-requests: read
+    # Tools installed from release binaries. Dependabot does not see them, so
+    # bump them by hand, together with the rev of the matching hook in
+    # .pre-commit-config.yaml. hadolint and zizmor publish no checksum file:
+    # those two are the digests as first downloaded.
+    env:
+      ACTIONLINT_VERSION: 1.7.12
+      ACTIONLINT_SHA256: 8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8
+      HADOLINT_VERSION: 2.15.1
+      HADOLINT_SHA256: c7187db94eeeeca956519a6af171adc31453941a1e777961f6e680f697c8c507
+      SHFMT_VERSION: 3.13.1
+      SHFMT_SHA256: fb096c5d1ac6beabbdbaa2874d025badb03ee07929f0c9ff67563ce8c75398b1
+      ZIZMOR_VERSION: 1.33.1
+      ZIZMOR_SHA256: 3e6a301c7a820a2501915f5a9de8c0486da82bdec7965f068477538a98743d43
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
-      - uses: gitleaks/gitleaks-action@e0c47f4f8be36e29cdc102c57e68cb5cbf0e8d1e # v3.0.0
+          persist-credentials: false
+
+      # Every step after the first check runs whatever failed before it, so one
+      # run shows every failing check, and the job still fails.
+      - name: Gitleaks
+        uses: gitleaks/gitleaks-action@e0c47f4f8be36e29cdc102c57e68cb5cbf0e8d1e # v3.0.0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           # Same value as gitleaks-history.yml, whose canary vouches for it.
           GITLEAKS_VERSION: 8.30.1
 
-  cspell:
-    name: Spell Check
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: streetsidesoftware/cspell-action@8b9cb07fd664a567beafb195df6be8dd0e0aa510 # v10.0.0
+      - name: Spell Check
+        if: ${{ !cancelled() }}
+        uses: streetsidesoftware/cspell-action@8b9cb07fd664a567beafb195df6be8dd0e0aa510 # v10.0.0
         with:
           files: '**/*.{md,txt,rst,yaml,yml}'
 
-  semgrep:
-    name: Semgrep
-    runs-on: ubuntu-latest
-    container:
-      image: semgrep/semgrep
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      # --error: without it semgrep exits 0 on findings and the job is decorative.
-      # last-user-is-root is excluded because hadolint and trivy check the same
-      # property with a scoped exemption; see .pre-commit-config.yaml.
-      - run: semgrep scan --config auto --error --exclude-rule dockerfile.security.last-user-is-root.last-user-is-root
+      - name: Actionlint
+        if: ${{ !cancelled() }}
+        run: |
+          file="actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz"
+          curl -fsSL -o "$RUNNER_TEMP/$file" \
+            "https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}/$file"
+          echo "$ACTIONLINT_SHA256  $RUNNER_TEMP/$file" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/$file" -C "$RUNNER_TEMP" actionlint
+          "$RUNNER_TEMP/actionlint"
+
+      # Online, with this job's read-only token, so the audits that ask GitHub
+      # (known-vulnerable actions, impostor commits) run too.
+      - name: Zizmor
+        if: ${{ !cancelled() }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tarball="$RUNNER_TEMP/zizmor.tar.gz"
+          curl -fsSL -o "$tarball" \
+            "https://github.com/zizmorcore/zizmor/releases/download/v${ZIZMOR_VERSION}/zizmor-x86_64-unknown-linux-gnu.tar.gz"
+          echo "$ZIZMOR_SHA256  $tarball" | sha256sum -c -
+          tar -xzf "$tarball" -C "$RUNNER_TEMP" zizmor
+          "$RUNNER_TEMP/zizmor" --no-progress --min-severity low --format github .
+
+      # severity=warning matches the pre-commit hook. Dialects come from each
+      # script's shebang.
+      - name: ShellCheck
+        if: ${{ !cancelled() }}
+        uses: ludeeus/action-shellcheck@00cae500b08a931fb5698e11e79bfbd38e612a38 # 2.0.0
+        with:
+          severity: warning
+          # The hook's version. Unset installs the newest.
+          version: v0.11.0
+
+      # -d rather than -l: it puts the formatting delta in the log, so the fix
+      # is readable without reproducing the run locally. Settings come from
+      # .editorconfig, which shfmt reads natively.
+      - name: shfmt
+        if: ${{ !cancelled() }}
+        run: |
+          bin="$RUNNER_TEMP/shfmt"
+          curl -fsSL -o "$bin" \
+            "https://github.com/mvdan/sh/releases/download/v${SHFMT_VERSION}/shfmt_v${SHFMT_VERSION}_linux_amd64"
+          echo "$SHFMT_SHA256  $bin" | sha256sum -c -
+          chmod +x "$bin"
+          "$bin" -d .
+
+      - name: Hadolint
+        if: ${{ !cancelled() }}
+        run: |
+          bin="$RUNNER_TEMP/hadolint"
+          curl -fsSL -o "$bin" \
+            "https://github.com/hadolint/hadolint/releases/download/v${HADOLINT_VERSION}/hadolint-linux-x86_64"
+          echo "$HADOLINT_SHA256  $bin" | sha256sum -c -
+          chmod +x "$bin"
+          git ls-files -z '*Dockerfile*' | xargs -0 "$bin"
+
+      # exit-code and severity are what make this a gate: the action exits 0 on
+      # findings by default. Gated at HIGH and CRITICAL; the LOW notes (a missing
+      # HEALTHCHECK, which Cloud Run does not use) are not worth failing over.
+      - name: Trivy
+        if: ${{ !cancelled() }}
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: fs
+          scan-ref: .
+          scanners: misconfig
+          severity: HIGH,CRITICAL
+          exit-code: '1'
+          trivyignores: .trivyignore.yaml
+          version: v0.76.1
+
+      # Lint asks whether the code holds up under the version the module claims
+      # to support, so it uses the go.mod floor.
+      - name: Set up Go from go.mod
+        if: ${{ !cancelled() }}
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+
+      # The version matches the pre-commit hook's rev.
+      - name: golangci-lint
+        if: ${{ !cancelled() }}
+        uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
+        with:
+          version: v2.15.0
+
+      # Govulncheck asks whether anything is known-vulnerable today, and scans
+      # the library of the toolchain it runs under: against the go.mod floor it
+      # would report every library fix released since, which the module cannot
+      # act on. So it takes the current stable toolchain, and runs last.
+      - name: Set up Go stable
+        if: ${{ !cancelled() }}
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: stable
+          cache: false
+
+      - name: Govulncheck
+        if: ${{ !cancelled() }}
+        run: |
+          go install golang.org/x/vuln/cmd/govulncheck@v1.9.0
+          govulncheck ./...
